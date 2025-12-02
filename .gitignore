@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+
+# Python bytecode/cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build and packaging
+build/
+dist/
+*.egg-info/
+*.egg
+pip-log.txt
+
+# Testing and coverage
+.pytest_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# IDE/editor
+.idea/
+.vscode/
+
+# Caches
+.cache/
+.ipynb_checkpoints/
+
+# Panda3D/Ursina caches
+panda3d_cache/
+**/__pycache__/
