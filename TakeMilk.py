@@ -83,11 +83,11 @@ def build_cow():
     body = Entity(model='cube', color=color.rgb(139, 69, 19), scale=(4, 2, 2), position=(0, 2, 0))
     # 头部 (白色)
     head = Entity(model='sphere', color=color.white, scale=1.5, position=(-2.5, 3.5, 0))
-    # 四肢 (黑色圆柱)
-    Entity(model='cylinder', color=color.black, scale=(0.5, 2, 0.5), position=(-1.5, 0, 1))
-    Entity(model='cylinder', color=color.black, scale=(0.5, 2, 0.5), position=(1.5, 0, 1))
-    Entity(model='cylinder', color=color.black, scale=(0.5, 2, 0.5), position=(-1.5, 0, -1))
-    Entity(model='cylinder', color=color.black, scale=(0.5, 2, 0.5), position=(1.5, 0, -1))
+    # 四肢 (黑色方柱)
+    Entity(model='cube', color=color.black, scale=(0.5, 2, 0.5), position=(-1.5, 0, 1))
+    Entity(model='cube', color=color.black, scale=(0.5, 2, 0.5), position=(1.5, 0, 1))
+    Entity(model='cube', color=color.black, scale=(0.5, 2, 0.5), position=(-1.5, 0, -1))
+    Entity(model='cube', color=color.black, scale=(0.5, 2, 0.5), position=(1.5, 0, -1))
     
     # 乳房 (粉色小球 - 挤奶触发区域)
     udders = []
@@ -166,20 +166,25 @@ def update():
 # --- 游戏初始化 ---
 
 # 启动 Ursina
-app = Ursina(borderless=False, title='3D Gesture Milking', icon='milk_icon')
+app = Ursina(borderless=False, title='3D Gesture Milking')
+from ursina import application
+application.base.render.setShaderOff()
+application.base.render.setShaderAuto(False)
 
 # 设置摄像机位置 (固定视角)
 camera.position = (0, 5, -8)
 camera.rotation_x = 15
+camera.look_at(Vec3(0, 2, 0))
+EditorCamera()
 
 # 创建地面
-Entity(model='plane', collider='box', scale=(50, 1, 50), texture='grass', texture_scale=(4, 4), color=color.green)
+Entity(model='plane', collider='box', scale=(50, 1, 50), color=color.green)
 
 # 构建奶牛和乳房，并将乳房保存下来用于碰撞检测
 cow_udders = build_cow()
 
 # 创建双手控制的牛奶瓶 (圆柱体)
-bottle = Entity(model='cylinder', color=color.light_gray, scale=(0.5, 1.5, 0.5), position=(0, 0.75, 0), collider='box')
+bottle = Entity(model='cube', color=color.light_gray, scale=(0.5, 1.5, 0.5), position=(0, 0.75, 0), collider='box')
 
 # 文本 UI
 score_text = Text(text=f"Milk Score: {score}", position=(-.8, .45), scale=2, color=color.black)
@@ -190,7 +195,6 @@ cv_display = Entity(model='quad',
                     parent=camera.ui, 
                     position=(-.8, -.4), 
                     scale=(.3, .3 * (480/640)), # 保持宽高比
-                    texture='default_quad',
                     z=-1)
 
 # 启动游戏循环
