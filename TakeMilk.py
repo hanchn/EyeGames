@@ -3,6 +3,7 @@ import mediapipe as mp
 import numpy as np
 import time
 from ursina import *
+from PIL import Image
 from ursina.prefabs.first_person_controller import FirstPersonController # 用于摄像机控制
 
 # --- 计算机视觉设置 ---
@@ -120,7 +121,7 @@ def update():
     
     # 显示CV画面在屏幕左下角 (使用 Ursina Textures)
     frame_rgb = cv2.cvtColor(processed_frame, cv2.COLOR_BGR2RGB)
-    frame_texture = Texture(frame_rgb, width=w, height=h)
+    frame_texture = Texture(Image.fromarray(frame_rgb))
     
     # 使用一个简单的屏幕 Entity 来显示 CV 画面
     global cv_display
