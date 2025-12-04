@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D Milking Game - AR Hands</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        font-family: Arial, sans-serif;
+      }
+      #info {
+        position: absolute;
+        top: 10px;
+        width: 100%;
+        text-align: center;
+        color: white;
+        pointer-events: none;
+        text-shadow: 1px 1px 2px black;
+        font-size: 20px;
+        z-index: 10;
+      }
+      #score-board {
+        position: absolute;
+        top: 50px;
+        right: 20px;
+        color: #ffff00;
+        font-size: 30px;
+        font-weight: bold;
+        text-shadow: 2px 2px 4px #000;
+        pointer-events: none;
+        z-index: 10;
+      }
+      #instructions {
+        position: absolute;
+        bottom: 20px;
+        width: 100%;
+        text-align: center;
+        color: #eee;
+        pointer-events: none;
+        z-index: 10;
+        background: rgba(0, 0, 0, 0.5);
+        padding: 10px;
+      }
+      #video-container {
+        position: absolute;
+        bottom: 10px;
+        left: 10px;
+        width: 200px;
+        height: 150px;
+        z-index: 5;
+        border: 2px solid white;
+        transform: scaleX(-1); /* Mirror preview */
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      #loading {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        color: white;
+        font-size: 24px;
+        background: rgba(0, 0, 0, 0.8);
+        padding: 20px;
+        border-radius: 10px;
+        display: block;
+        z-index: 100;
+      }
+    </style>
+    <!-- MediaPipe Dependencies -->
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"
+      crossorigin="anonymous"
+    ></script>
+  </head>
+  <body>
+    <div id="loading">Loading Camera & AI...</div>
+    <div id="info">3D Milking Game - AR Hands</div>
+    <div id="score-board">Milk: 0.0 L</div>
+    <div id="instructions">
+      <b>Controls:</b><br />
+      🖐 Open Hand: Move<br />
+      ✊ Fist: Grab Bottle / Squeeze Udder<br />
+      🔄 Tilt Hand: Pour Milk<br />
+      1. Use one hand to GRAB the bottle (Fist).<br />
+      2. Hold bottle under udders.<br />
+      3. Use other hand to SQUEEZE udders (Fist).
+    </div>
+
+    <div id="video-container">
+      <video class="input_video"></video>
+    </div>
+
+    <!-- Import Three.js and GLTFLoader via ES Modules -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+
+    <script type="module">
+      import * as THREE from "three";
+      import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+      import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+      // --- GAME STATE ---
+      let score = 0;
+      const scoreEl = document.getElementById("score-board");
+      const loadingEl = document.getElementById("loading");
+
+      // --- SCENE SETUP ---
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x87ceeb);
+      scene.fog = new THREE.Fog(0x87ceeb, 10, 50);
+
+      const camera = new THREE.PerspectiveCamera(
+        60,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000
+      );
+      camera.position.set(0, 2.5, 5); // Slightly lower and closer
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.target.set(0, 1, 0);
+      // Limit camera so user doesn't get lost
+      controls.minDistance = 3;
+      controls.maxDistance = 10;
+      controls.maxPolarAngle = Math.PI / 2 - 0.1; // Don't go below ground
+
+      // Lights
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.0);
+      hemiLight.position.set(0, 20, 0);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+      dirLight.position.set(5, 10, 7);
+      dirLight.castShadow = true;
+      scene.add(dirLight);
+
+      // Ground
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(100, 100),
+        new THREE.MeshStandardMaterial({ color: 0x3b7d3b })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      // --- GAME OBJECTS ---
+
+      // 1. The Cow (Procedural)
+      const cowGroup = new THREE.Group();
+      scene.add(cowGroup);
+      const udderGroup = new THREE.Group(); // Track udders specifically
+
+      function buildCow() {
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+        const spotMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+        const udderMat = new THREE.MeshStandardMaterial({ color: 0xffb6c1 });
+
+        function box(w, h, d, mat, x, y, z, p) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          m.position.set(x, y, z);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          p.add(m);
+          return m;
+        }
+
+        // Body
+        const body = box(1.5, 1.0, 2.5, bodyMat, 0, 1.5, 0, cowGroup);
+        box(0.5, 0.05, 0.5, spotMat, 0.3, 0.5, 0.5, body);
+
+        // Head
+        const head = new THREE.Group();
+        head.position.set(0, 2.2, 1.5);
+        cowGroup.add(head);
+        box(0.8, 0.8, 0.8, bodyMat, 0, 0, 0, head);
+        box(0.8, 0.4, 0.2, 0xffaaaa, 0, -0.2, 0.5, head); // Nose
+        box(0.1, 0.3, 0.1, 0xdddddd, 0.25, 0.5, 0, head); // Horn
+        box(0.1, 0.3, 0.1, 0xdddddd, -0.25, 0.5, 0, head);
+
+        // Legs
+        box(0.3, 1.0, 0.3, bodyMat, -0.5, 0.5, 1.0, cowGroup);
+        box(0.3, 1.0, 0.3, bodyMat, 0.5, 0.5, 1.0, cowGroup);
+        box(0.3, 1.0, 0.3, bodyMat, -0.5, 0.5, -1.0, cowGroup);
+        box(0.3, 1.0, 0.3, bodyMat, 0.5, 0.5, -1.0, cowGroup);
+
+        // Udders
+        udderGroup.position.set(0, 1.0, 0.2);
+        cowGroup.add(udderGroup);
+        for (let i = 0; i < 4; i++) {
+          const teat = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.08, 0.3, 4, 8),
+            udderMat
+          );
+          teat.position.set(i % 2 ? -0.15 : 0.15, -0.1, i < 2 ? -0.15 : 0.15);
+          teat.userData = { isUdder: true };
+          udderGroup.add(teat);
+        }
+      }
+      buildCow();
+
+      // 2. The Bottle
+      class MilkBottle {
+        constructor() {
+          this.group = new THREE.Group();
+          this.fillLevel = 0; // 0 to 1
+          this.capacity = 1.0; // Liters
+          this.isHeld = false;
+          this.heldByHand = null; // 'Left' or 'Right'
+
+          // Glass Bottle
+          const glassGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.6, 16);
+          const glassMat = new THREE.MeshPhysicalMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.3,
+            roughness: 0.1,
+            transmission: 0.9,
+            thickness: 0.1,
+          });
+          this.mesh = new THREE.Mesh(glassGeo, glassMat);
+          this.mesh.castShadow = true;
+          this.group.add(this.mesh);
+
+          // Milk Liquid (Inner Cylinder)
+          const milkGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.55, 16);
+          milkGeo.translate(0, -0.3, 0); // Pivot at bottom
+          this.milkMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+          this.milkMesh = new THREE.Mesh(milkGeo, this.milkMat);
+          this.milkMesh.scale.set(1, 0.01, 1); // Start empty
+          this.milkMesh.position.y = 0.3; // Adjust for pivot
+          this.group.add(this.milkMesh);
+
+          // Position
+          this.group.position.set(1, 0.3, 1);
+          scene.add(this.group);
+        }
+
+        update() {
+          // Update visual fill level
+          // Clamp scale between 0.01 and 1
+          const scaleY = Math.max(0.01, Math.min(1, this.fillLevel));
+          this.milkMesh.scale.y = scaleY;
+
+          // Pouring logic
+          if (this.isHeld) {
+            // Check rotation. If Z rotation is > 90 deg (approx 1.5 rad), pour
+            const rotZ = Math.abs(this.group.rotation.z);
+            const rotX = Math.abs(this.group.rotation.x);
+
+            if (rotZ > 1.5 || rotX > 1.5) {
+              if (this.fillLevel > 0) {
+                this.fillLevel -= 0.01;
+                spawnMilk(this.group.position, true); // true = pouring out
+              }
+            }
+          } else {
+            // If not held, snap to ground if close
+            if (this.group.position.y > 0.3) {
+              this.group.position.y -= 0.05; // Gravity
+            } else {
+              this.group.position.y = 0.3;
+              this.group.rotation.set(0, 0, 0);
+            }
+          }
+        }
+
+        addMilk(amount) {
+          if (this.fillLevel < 1.0) {
+            this.fillLevel += amount;
+            score += amount; // Update global score only when collected!
+            scoreEl.innerText = `Milk: ${score.toFixed(1)} L`;
+          }
+        }
+      }
+      const bottle = new MilkBottle();
+
+      // 3. Virtual Hands (Visuals)
+      const handsMesh = {
+        Left: createHandMesh(0x00ff00),
+        Right: createHandMesh(0xff0000),
+      };
+
+      function createHandMesh(color) {
+        const group = new THREE.Group();
+        // Palm
+        const palm = new THREE.Mesh(
+          new THREE.BoxGeometry(0.25, 0.05, 0.25),
+          new THREE.MeshStandardMaterial({ color: color })
+        );
+        group.add(palm);
+        // Fingers (simplified)
+        const fingerGeo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
+        for (let i = 0; i < 5; i++) {
+          const f = new THREE.Mesh(
+            fingerGeo,
+            new THREE.MeshStandardMaterial({ color: 0xffffff })
+          );
+          f.position.x = (i - 2) * 0.06;
+          f.position.z = -0.15;
+          group.add(f);
+        }
+        scene.add(group);
+        group.visible = false; // Hidden until tracked
+        return group;
+      }
+
+      // --- PARTICLES ---
+      const particles = [];
+      const particleGeo = new THREE.SphereGeometry(0.03, 4, 4);
+      const particleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+      function spawnMilk(pos, isPouring = false) {
+        const mesh = new THREE.Mesh(particleGeo, particleMat);
+        mesh.position.copy(pos);
+        // Offset slightly
+        mesh.position.x += (Math.random() - 0.5) * 0.1;
+
+        const velocity = new THREE.Vector3(
+          (Math.random() - 0.5) * 0.1,
+          isPouring ? -0.05 : -0.1, // Slower if pouring out
+          (Math.random() - 0.5) * 0.1
+        );
+
+        scene.add(mesh);
+        particles.push({
+          mesh,
+          velocity,
+          life: 1.0,
+          type: isPouring ? "waste" : "fresh",
+        });
+      }
+
+      // --- MEDIAPIPE SETUP ---
+      const videoElement = document.getElementsByClassName("input_video")[0];
+
+      function onResults(results) {
+        loadingEl.style.display = "none";
+
+        // Reset hand visibility
+        handsMesh.Left.visible = false;
+        handsMesh.Right.visible = false;
+
+        // Reset bottle held status if hands lost (simple safety)
+        let bottleHeldFrame = false;
+
+        if (results.multiHandLandmarks) {
+          for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+            const landmarks = results.multiHandLandmarks[i];
+            const handedness = results.multiHandedness[i].label; // 'Left' or 'Right'
+
+            const handGroup = handsMesh[handedness];
+            if (!handGroup) continue;
+
+            handGroup.visible = true;
+
+            // 1. Map Coordinates (Video 2D -> World 3D)
+            // Video is mirrored, so x is inverted relative to screen, but we want intuitive mirror control
+            // MediaPipe x: 0 (left) -> 1 (right).
+            // We want: Left hand on screen left -> World Left (-x)
+
+            const x = (0.5 - landmarks[9].x) * 8; // Scale factor 8
+            const y = (0.5 - landmarks[9].y) * 5 + 2; // Center around y=2
+            // Depth estimation: use wrist vs middle finger base or just fixed plane?
+            // Simple depth: z depends on how "large" the hand is (scale) OR just fixed plane.
+            // Let's allow Z movement based on 'z' coordinate from MP (which is relative depth)
+            // but simpler: Mouse Z is usually fixed. Let's map Y slightly to Z to allow reaching "in"
+            const z = landmarks[9].z * 5 + 2;
+
+            // Smoothing could be added here, but direct mapping for responsiveness
+            handGroup.position.set(x, y, z);
+
+            // 2. Calculate Rotation (Wrist to Middle Finger)
+            const wrist = landmarks[0];
+            const middle = landmarks[9];
+            const dx = middle.x - wrist.x;
+            const dy = middle.y - wrist.y;
+            const angle = Math.atan2(dy, dx);
+            handGroup.rotation.z = -angle; // Apply rotation
+            handGroup.rotation.x = (landmarks[9].y - landmarks[0].y) * 2; // Tilt
+
+            // 3. Gesture Detection (Fist)
+            // Check if fingertips are close to wrist
+            const tips = [8, 12, 16, 20];
+            let dSum = 0;
+            for (let t of tips) {
+              const lx = landmarks[t].x - landmarks[0].x;
+              const ly = landmarks[t].y - landmarks[0].y;
+              dSum += Math.sqrt(lx * lx + ly * ly);
+            }
+            const isFist = dSum < 0.8; // Threshold
+
+            // Visual feedback for fist
+            handGroup.children[0].material.color.setHex(
+              isFist ? 0xffff00 : handedness === "Left" ? 0x00ff00 : 0xff0000
+            );
+
+            // --- INTERACTION LOGIC ---
+
+            // A. Grab Bottle
+            const distToBottle = handGroup.position.distanceTo(
+              bottle.group.position
+            );
+            if (isFist && distToBottle < 1.0) {
+              if (!bottle.isHeld) {
+                bottle.isHeld = true;
+                bottle.heldByHand = handedness;
+              }
+            }
+
+            // If this hand is holding the bottle
+            if (bottle.isHeld && bottle.heldByHand === handedness) {
+              bottleHeldFrame = true;
+              if (!isFist) {
+                // Release
+                bottle.isHeld = false;
+                bottle.heldByHand = null;
+              } else {
+                // Move bottle with hand
+                // Offset slightly below palm
+                bottle.group.position.copy(handGroup.position);
+                bottle.group.position.y -= 0.4;
+                bottle.group.rotation.copy(handGroup.rotation);
+              }
+            }
+
+            // B. Milk Udder
+            // Check distance to udders
+            const distToUdder = handGroup.position.distanceTo(
+              udderGroup.parent.localToWorld(udderGroup.position.clone())
+            );
+
+            // Debounce milking
+            if (isFist && distToUdder < 1.5 && !handGroup.userData.wasFist) {
+              // Spawn milk from udders
+              const udderPos = new THREE.Vector3(0, 1, 0.2); // Approx udder world pos
+              spawnMilk(udderPos, false);
+            }
+            handGroup.userData.wasFist = isFist;
+          }
+        }
+
+        if (!bottleHeldFrame && bottle.isHeld) {
+          // If tracking lost, drop bottle
+          bottle.isHeld = false;
+          bottle.heldByHand = null;
+        }
+      }
+
+      const hands = new Hands({
+        locateFile: (file) => {
+          return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        },
+      });
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+      hands.onResults(onResults);
+
+      const cameraUtils = new Camera(videoElement, {
+        onFrame: async () => {
+          await hands.send({ image: videoElement });
+        },
+        width: 640,
+        height: 480,
+      });
+      cameraUtils.start();
+
+      // --- ANIMATION LOOP ---
+      function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        bottle.update();
+
+        // Update Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.mesh.position.add(p.velocity);
+          p.velocity.y -= 0.01; // Gravity
+          p.life -= 0.02;
+
+          // Collision with Bottle Opening
+          // Bottle opening is approx at bottle pos + height/2
+          // But bottle moves/rotates. Simple distance check to "mouth"
+          if (p.type === "fresh") {
+            const bottleMouth = bottle.group.position.clone();
+            // Adjust for rotation if needed, but simple proximity is usually enough for fun
+            bottleMouth.y += 0.3;
+
+            if (
+              p.mesh.position.distanceTo(bottleMouth) < 0.3 &&
+              bottle.isHeld
+            ) {
+              // Caught!
+              bottle.addMilk(0.02); // Add a bit
+              scene.remove(p.mesh);
+              particles.splice(i, 1);
+              continue;
+            }
+          }
+
+          // Ground collision
+          if (p.mesh.position.y < 0) {
+            p.velocity.y *= -0.5;
+            p.mesh.position.y = 0;
+          }
+
+          if (p.life <= 0) {
+            scene.remove(p.mesh);
+            particles.splice(i, 1);
+          }
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      animate();
+
+      // Handle Resize
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    </script>
+  </body>
+</html>
